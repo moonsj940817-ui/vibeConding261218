@@ -29,10 +29,10 @@ async function PostDetail({ params }: { params: PageProps<"/posts/[id]">["params
   const postId = Number(id);
   const user = await getCurrentUser();
 
-  if (!Number.isInteger(postId) || !(await getPost(postId))) notFound();
-  incrementViews(postId);
-  const post = (await getPost(postId))!;
-  const comments = await listComments(postId);
+  if (!(await getPost(postId))) notFound();
+  await incrementViews(postId);
+  const [post, comments] = await Promise.all([getPost(postId), listComments(postId)]);
+  if (!post) notFound();
   const isOwner = user?.id === post.user_id;
 
   return (
@@ -44,7 +44,7 @@ async function PostDetail({ params }: { params: PageProps<"/posts/[id]">["params
             <div className="flex items-center gap-3">
               <span className="font-medium text-foreground">{post.username}</span>
               <span>{formatDate(post.created_at, true)}</span>
-              {post.updated_at !== post.created_at && <span>(수정됨)</span>}
+              {post.edited && <span>(수정됨)</span>}
               <span className="flex items-center gap-1">
                 <Eye className="size-4" />
                 {post.views}

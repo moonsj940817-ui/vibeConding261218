@@ -1,15 +1,18 @@
 import "server-only";
 import { io } from "next/cache";
-import { db } from "./db";
+import { sql } from "./db";
 
 export const PAGE_SIZE = 10;
+
+// Neon 드라이버는 TIMESTAMPTZ 를 Date 로 돌려줍니다
+type Timestamp = Date | string;
 
 export type PostListItem = {
   id: number;
   title: string;
   username: string;
   views: number;
-  created_at: string;
+  created_at: Timestamp;
   comment_count: number;
 };
 
@@ -19,8 +22,8 @@ export type Post = {
   title: string;
   content: string;
   views: number;
-  created_at: string;
-  updated_at: string;
+  created_at: Timestamp;
+  edited: boolean;
   username: string;
 };
 
@@ -29,61 +32,64 @@ export type Comment = {
   user_id: number;
   username: string;
   content: string;
-  created_at: string;
+  created_at: Timestamp;
 };
 
 export async function listPosts(page: number, query: string) {
   await io();
-  const like = `%${query}%`;
-  const where = query ? "WHERE p.title LIKE ? OR p.content LIKE ?" : "";
-  const args = query ? [like, like] : [];
+  const where = query ? "WHERE p.title ILIKE $1 OR p.content ILIKE $1" : "";
+  const args: unknown[] = query ? [`%${query}%`] : [];
+  const n = args.length;
 
-  const { total } = db
-    .prepare(`SELECT COUNT(*) AS total FROM posts p ${where}`)
-    .get(...args) as { total: number };
-
-  const posts = db
-    .prepare(
+  const [countRows, posts] = await Promise.all([
+    sql.query(`SELECT COUNT(*)::int AS total FROM posts p ${where}`, args),
+    sql.query(
       `SELECT p.id, p.title, p.views, p.created_at, u.username,
-              (SELECT COUNT(*) FROM comments c WHERE c.post_id = p.id) AS comment_count
+              (SELECT COUNT(*)::int FROM comments c WHERE c.post_id = p.id) AS comment_count
          FROM posts p JOIN users u ON u.id = p.user_id
          ${where}
         ORDER BY p.id DESC
-        LIMIT ? OFFSET ?`,
-    )
-    .all(...args, PAGE_SIZE, (page - 1) * PAGE_SIZE) as PostListItem[];
+        LIMIT $${n + 1} OFFSET $${n + 2}`,
+      [...args, PAGE_SIZE, (page - 1) * PAGE_SIZE],
+    ),
+  ]);
 
-  return { posts, total, totalPages: Math.max(1, Math.ceil(total / PAGE_SIZE)) };
+  const total = (countRows[0] as { total: number }).total;
+  return {
+    posts: posts as PostListItem[],
+    total,
+    totalPages: Math.max(1, Math.ceil(total / PAGE_SIZE)),
+  };
 }
 
 export async function getPost(id: number): Promise<Post | undefined> {
+  if (!Number.isSafeInteger(id) || id <= 0 || id > 2147483647) return undefined;
   await io();
-  return db
-    .prepare(
-      `SELECT p.*, u.username FROM posts p JOIN users u ON u.id = p.user_id WHERE p.id = ?`,
-    )
-    .get(id) as Post | undefined;
+  const rows = await sql`
+    SELECT p.id, p.user_id, p.title, p.content, p.views, p.created_at,
+           p.updated_at > p.created_at + interval '1 second' AS edited,
+           u.username
+      FROM posts p JOIN users u ON u.id = p.user_id
+     WHERE p.id = ${id}`;
+  return rows[0] as Post | undefined;
 }
 
-export function incrementViews(id: number) {
-  db.prepare("UPDATE posts SET views = views + 1 WHERE id = ?").run(id);
+export async function incrementViews(id: number) {
+  await sql`UPDATE posts SET views = views + 1 WHERE id = ${id}`;
 }
 
 export async function listComments(postId: number): Promise<Comment[]> {
   await io();
-  return db
-    .prepare(
-      `SELECT c.id, c.user_id, c.content, c.created_at, u.username
-         FROM comments c JOIN users u ON u.id = c.user_id
-        WHERE c.post_id = ? ORDER BY c.id ASC`,
-    )
-    .all(postId) as Comment[];
+  return (await sql`
+    SELECT c.id, c.user_id, c.content, c.created_at, u.username
+      FROM comments c JOIN users u ON u.id = c.user_id
+     WHERE c.post_id = ${postId}
+     ORDER BY c.id ASC`) as Comment[];
 }
 
-/** SQLite UTC 문자열 → 한국 시간 표시 */
-export function formatDate(value: string, withTime = false) {
-  const d = new Date(value.replace(" ", "T") + "Z");
-  return d.toLocaleString("ko-KR", {
+/** 한국 시간으로 표시 */
+export function formatDate(value: Timestamp, withTime = false) {
+  return new Date(value).toLocaleString("ko-KR", {
     timeZone: "Asia/Seoul",
     year: "numeric",
     month: "2-digit",

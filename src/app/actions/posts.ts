@@ -2,7 +2,7 @@
 
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
-import { db } from "@/lib/db";
+import { sql } from "@/lib/db";
 import { getPost } from "@/lib/posts";
 import { requireUser } from "@/lib/session";
 
@@ -23,12 +23,13 @@ export async function createPost(_prev: PostFormState, formData: FormData): Prom
   const { title, content, error } = readPostForm(formData);
   if (error) return { error, title, content };
 
-  const result = db
-    .prepare("INSERT INTO posts (user_id, title, content) VALUES (?, ?, ?)")
-    .run(user.id, title, content);
+  const [row] = await sql`
+    INSERT INTO posts (user_id, title, content)
+    VALUES (${user.id}, ${title}, ${content})
+    RETURNING id`;
 
   revalidatePath("/", "layout");
-  redirect(`/posts/${result.lastInsertRowid}`);
+  redirect(`/posts/${row.id}`);
 }
 
 export async function updatePost(
@@ -44,9 +45,9 @@ export async function updatePost(
   const { title, content, error } = readPostForm(formData);
   if (error) return { error, title, content };
 
-  db.prepare(
-    "UPDATE posts SET title = ?, content = ?, updated_at = datetime('now') WHERE id = ?",
-  ).run(title, content, postId);
+  await sql`
+    UPDATE posts SET title = ${title}, content = ${content}, updated_at = now()
+     WHERE id = ${postId} AND user_id = ${user.id}`;
 
   revalidatePath("/", "layout");
   redirect(`/posts/${postId}`);
@@ -57,7 +58,7 @@ export async function deletePost(postId: number) {
   const post = await getPost(postId);
   if (!post || post.user_id !== user.id) return;
 
-  db.prepare("DELETE FROM posts WHERE id = ?").run(postId);
+  await sql`DELETE FROM posts WHERE id = ${postId} AND user_id = ${user.id}`;
   revalidatePath("/", "layout");
   redirect("/");
 }
@@ -67,16 +68,14 @@ export async function addComment(postId: number, formData: FormData) {
   const content = String(formData.get("content") ?? "").trim();
   if (!content || !(await getPost(postId))) return;
 
-  db.prepare("INSERT INTO comments (post_id, user_id, content) VALUES (?, ?, ?)").run(
-    postId,
-    user.id,
-    content.slice(0, 1000),
-  );
+  await sql`
+    INSERT INTO comments (post_id, user_id, content)
+    VALUES (${postId}, ${user.id}, ${content.slice(0, 1000)})`;
   revalidatePath("/", "layout");
 }
 
 export async function deleteComment(commentId: number) {
   const user = await requireUser();
-  db.prepare("DELETE FROM comments WHERE id = ? AND user_id = ?").run(commentId, user.id);
+  await sql`DELETE FROM comments WHERE id = ${commentId} AND user_id = ${user.id}`;
   revalidatePath("/", "layout");
 }
