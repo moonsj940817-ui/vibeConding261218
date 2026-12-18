@@ -1,69 +1,138 @@
-import Image from "next/image";
+import Link from "next/link";
+import { Suspense } from "react";
+import { PenSquare, Search } from "lucide-react";
+import { Button, buttonVariants } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Badge } from "@/components/ui/badge";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
+import { PAGE_SIZE, formatDate, listPosts } from "@/lib/posts";
+import { getCurrentUser } from "@/lib/session";
+import { cn } from "@/lib/utils";
 
-export default function Home() {
+export default function HomePage({ searchParams }: PageProps<"/">) {
   return (
-    <div className="flex flex-col flex-1 items-center justify-center bg-zinc-50 font-sans dark:bg-black">
-      <main className="flex flex-1 w-full max-w-3xl flex-col items-center justify-between py-32 px-16 bg-white dark:bg-black sm:items-start">
-        <Image
-          className="dark:invert h-5 w-[100px]"
-          src="/next.svg"
-          alt="Next.js logo"
-          width={100}
-          height={20}
-          priority
-        />
-        <div className="flex flex-col items-center gap-6 text-center sm:items-start sm:text-left">
-          <h1 className="max-w-xs text-3xl font-semibold leading-10 tracking-tight text-black dark:text-zinc-50">
-            To get started, edit the{" "}
-            <code className="rounded bg-black/[.06] px-1.5 py-0.5 font-mono text-[0.9em] dark:bg-white/[.08]">
-              page.tsx
-            </code>{" "}
-            file.
-          </h1>
-          <p className="max-w-md text-lg leading-8 text-zinc-600 dark:text-zinc-400">
-            Looking for a starting point or more instructions? Head over to{" "}
-            <a
-              href="https://vercel.com/templates?framework=next.js&utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
+    <div className="space-y-6">
+      <div className="flex flex-col gap-1">
+        <h1 className="text-2xl font-bold tracking-tight">자유게시판</h1>
+        <p className="text-sm text-muted-foreground">자유롭게 글을 남겨보세요.</p>
+      </div>
+      <Suspense fallback={<p className="text-sm text-muted-foreground">불러오는 중...</p>}>
+        <Board searchParams={searchParams} />
+      </Suspense>
+    </div>
+  );
+}
+
+async function Board({ searchParams }: { searchParams: PageProps<"/">["searchParams"] }) {
+  const sp = await searchParams;
+  const q = typeof sp.q === "string" ? sp.q.trim() : "";
+  const pageNum = Math.max(1, Number(sp.page) || 1);
+
+  const user = await getCurrentUser();
+  const { posts, total, totalPages } = await listPosts(pageNum, q);
+
+  const pageHref = (p: number) => {
+    const params = new URLSearchParams();
+    if (q) params.set("q", q);
+    if (p > 1) params.set("page", String(p));
+    const s = params.toString();
+    return s ? `/?${s}` : "/";
+  };
+
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-col-reverse gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <form action="/" className="flex w-full gap-2 sm:max-w-sm">
+          <Input name="q" defaultValue={q} placeholder="제목·내용 검색" />
+          <Button type="submit" variant="outline">
+            <Search />
+            검색
+          </Button>
+        </form>
+        {user ? (
+          <Link href="/posts/new" className={buttonVariants()}>
+            <PenSquare />
+            글쓰기
+          </Link>
+        ) : (
+          <Link href="/login" className={buttonVariants({ variant: "outline" })}>
+            로그인 후 글쓰기
+          </Link>
+        )}
+      </div>
+
+      <div className="rounded-xl border bg-background">
+        <Table>
+          <TableHeader>
+            <TableRow>
+              <TableHead className="w-16 text-center">번호</TableHead>
+              <TableHead>제목</TableHead>
+              <TableHead className="w-28">작성자</TableHead>
+              <TableHead className="hidden w-28 sm:table-cell">작성일</TableHead>
+              <TableHead className="hidden w-16 text-center sm:table-cell">조회</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {posts.length === 0 ? (
+              <TableRow>
+                <TableCell colSpan={5} className="h-32 text-center text-muted-foreground">
+                  {q ? `"${q}"에 대한 검색 결과가 없습니다.` : "아직 게시글이 없습니다. 첫 글을 작성해보세요!"}
+                </TableCell>
+              </TableRow>
+            ) : (
+              posts.map((post, i) => (
+                <TableRow key={post.id}>
+                  <TableCell className="text-center text-muted-foreground">
+                    {total - (pageNum - 1) * PAGE_SIZE - i}
+                  </TableCell>
+                  <TableCell className="max-w-0">
+                    <Link
+                      href={`/posts/${post.id}`}
+                      className="flex items-center gap-2 font-medium hover:underline"
+                    >
+                      <span className="truncate">{post.title}</span>
+                      {post.comment_count > 0 && (
+                        <Badge variant="secondary">{post.comment_count}</Badge>
+                      )}
+                    </Link>
+                  </TableCell>
+                  <TableCell className="truncate">{post.username}</TableCell>
+                  <TableCell className="hidden text-muted-foreground sm:table-cell">
+                    {formatDate(post.created_at)}
+                  </TableCell>
+                  <TableCell className="hidden text-center text-muted-foreground sm:table-cell">
+                    {post.views}
+                  </TableCell>
+                </TableRow>
+              ))
+            )}
+          </TableBody>
+        </Table>
+      </div>
+
+      {totalPages > 1 && (
+        <nav className="flex justify-center gap-1" aria-label="페이지">
+          {Array.from({ length: totalPages }, (_, i) => i + 1).map((p) => (
+            <Link
+              key={p}
+              href={pageHref(p)}
+              aria-current={p === pageNum ? "page" : undefined}
+              className={cn(
+                buttonVariants({ variant: p === pageNum ? "default" : "ghost", size: "icon" }),
+              )}
             >
-              Templates
-            </a>{" "}
-            or the{" "}
-            <a
-              href="https://nextjs.org/learn?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Learning
-            </a>{" "}
-            center.
-          </p>
-        </div>
-        <div className="flex flex-col gap-4 text-base font-medium sm:flex-row">
-          <a
-            className="flex h-12 w-full items-center justify-center gap-2 rounded-full bg-foreground px-5 text-background transition-colors hover:bg-[#383838] dark:hover:bg-[#ccc] md:w-[158px]"
-            href="https://vercel.com/new?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            <Image
-              className="dark:invert h-[14px] w-4"
-              src="/vercel.svg"
-              alt="Vercel logomark"
-              width={16}
-              height={14}
-            />
-            Deploy Now
-          </a>
-          <a
-            className="flex h-12 w-full items-center justify-center rounded-full border border-solid border-black/[.08] px-5 transition-colors hover:border-transparent hover:bg-black/[.04] dark:border-white/[.145] dark:hover:bg-[#1a1a1a] md:w-[158px]"
-            href="https://nextjs.org/docs?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            Documentation
-          </a>
-        </div>
-      </main>
+              {p}
+            </Link>
+          ))}
+        </nav>
+      )}
     </div>
   );
 }
